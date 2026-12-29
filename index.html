@@ -2,6 +2,43 @@
 <html lang="es" data-theme="dark">
 <head>
     <meta charset="UTF-8">
+    <script>
+    // Mantiene la actividad en memoria si el navegador bloquea el almacenamiento.
+    const datosLocales = (() => {
+        const temporal = new Map();
+        let avisado = false;
+        function avisar() {
+            if (avisado) return;
+            avisado = true;
+            const mostrar = () => {
+                const aviso = document.createElement('div');
+                aviso.setAttribute('role','status');
+                aviso.textContent = 'El navegador ha bloqueado el guardado. Los cambios solo se conservarán en esta página.';
+                aviso.style.cssText = 'position:fixed;inset:auto 1rem 1rem;z-index:99999;background:#172033;color:white;font:1rem/1.45 system-ui;padding:.8rem;border-radius:.5rem;pointer-events:none';
+                document.body.append(aviso);
+                setTimeout(() => aviso.remove(), 7500);
+            };
+            if (document.body) mostrar();
+            else document.addEventListener('DOMContentLoaded', mostrar, {once:true});
+        }
+        return {
+            getItem(key) {
+                if (temporal.has(key)) return temporal.get(key);
+                try { return window.localStorage.getItem(key); }
+                catch { avisar(); return null; }
+            },
+            setItem(key, value) {
+                try { window.localStorage.setItem(key, value); temporal.delete(key); }
+                catch { temporal.set(key, String(value)); avisar(); }
+            },
+            removeItem(key) {
+                try { window.localStorage.removeItem(key); temporal.delete(key); }
+                catch { temporal.set(key, null); avisar(); }
+            }
+        };
+    })();
+    </script>
+
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>SINTAXIS PRO | La Oración Simple - 1.º Bachillerato (Edición Extendida)</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -812,6 +849,21 @@
             }
         }
     </style>
+    <style>
+        :is(a[href],button,input,textarea,select,summary,[tabindex],[role="button"]):focus-visible {
+            outline: 3px solid #0e7490 !important;
+            outline-offset: 3px;
+            box-shadow: 0 0 0 3px #fff !important;
+        }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                animation-duration: .01ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: .01ms !important;
+                scroll-behavior: auto !important;
+            }
+        }
+    </style>
 </head>
 <body>
 
@@ -1486,7 +1538,7 @@
 
         function loadState() {
             try {
-                const saved = localStorage.getItem('sintaxis_pro_1bach_v2');
+                const saved = datosLocales.getItem('sintaxis_pro_1bach_v2');
                 if (saved) {
                     const parsed = JSON.parse(saved);
                     Object.assign(state, parsed);
@@ -1498,22 +1550,25 @@
 
         function saveState() {
             try {
-                localStorage.setItem('sintaxis_pro_1bach_v2', JSON.stringify(state));
+                datosLocales.setItem('sintaxis_pro_1bach_v2', JSON.stringify(state));
             } catch (e) {}
             updateHUD();
         }
 
         function resetAllProgress() {
             if (!confirm('¿Quieres poner a cero tus puntos XP y reiniciar todos los retos?')) return;
-            localStorage.removeItem('sintaxis_pro_1bach_v2');
+            try { datosLocales.removeItem('sintaxis_pro_1bach_v2'); } catch { /* El progreso sigue disponible durante la sesión. */ }
             location.reload();
         }
 
-        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        let audioCtx = null;
         function playTone(type) {
             if (!state.sound) return;
             try {
-                if (audioCtx.state === 'suspended') audioCtx.resume();
+                const AudioEngine = window.AudioContext || window.webkitAudioContext;
+                if (!AudioEngine) return;
+                if (!audioCtx) audioCtx = new AudioEngine();
+                if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
                 const osc = audioCtx.createOscillator();
                 const gain = audioCtx.createGain();
                 osc.connect(gain);
@@ -2707,6 +2762,8 @@
             document.getElementById('triv-hint-box').style.display = 'none';
             document.getElementById('triv-feedback').className = 'feedback-panel';
             document.getElementById('btn-triv-next').style.display = 'none';
+            document.getElementById('btn-5050').disabled = lifelines.fifty <= 0;
+            document.getElementById('btn-hint').disabled = lifelines.hint <= 0;
 
             document.getElementById('btn-5050').textContent = `✂️ Comodín 50/50 (${lifelines.fifty})`;
             document.getElementById('btn-hint').textContent = `💡 Pista Gramatical (${lifelines.hint})`;
@@ -2732,6 +2789,7 @@
 
             playTone('click');
             lifelines.fifty--;
+            document.getElementById('btn-5050').disabled = true;
             document.getElementById('btn-5050').textContent = `✂️ Comodín 50/50 (${lifelines.fifty})`;
             wrongCards.slice(0, 2).forEach(c => {
                 c.classList.add('disabled');
@@ -2747,6 +2805,7 @@
 
             playTone('click');
             lifelines.hint--;
+            document.getElementById('btn-hint').disabled = true;
             document.getElementById('btn-hint').textContent = `💡 Pista Gramatical (${lifelines.hint})`;
             box.style.display = 'block';
             box.innerHTML = `<h4>💡 Pista del Departamento de Lengua:</h4><p style="font-size:0.9rem;">${item.hint}</p>`;
@@ -2756,6 +2815,8 @@
             const item = trivQuestions[currentTrivIdx];
             const cards = document.querySelectorAll('#triv-options .option-card');
             cards.forEach(c => c.onclick = null);
+            document.getElementById('btn-5050').disabled = true;
+            document.getElementById('btn-hint').disabled = true;
 
             const fb = document.getElementById('triv-feedback');
             if (idx === item.ans) {
@@ -2815,8 +2876,10 @@
 
         let roscoStatus = [];
         let currentRoscoIdx = 0;
+        let roscoTimer;
 
         function initRosco() {
+        clearTimeout(roscoTimer);
             roscoStatus = new Array(roscoData.length).fill('pending');
             currentRoscoIdx = 0;
             buildRoscoWheel();
@@ -2873,6 +2936,7 @@
             }
 
             document.getElementById('btn-pasapalabra').style.display = 'inline-flex';
+            document.getElementById('btn-pasapalabra').disabled = false;
             const item = roscoData[currentRoscoIdx];
             document.getElementById('rosco-big-letter').textContent = item.l;
             document.getElementById('rosco-condition').textContent = item.cond;
@@ -2892,6 +2956,12 @@
         }
 
         function answerRosco(chosen) {
+        if (roscoStatus[currentRoscoIdx] !== 'pending') return;
+        document.getElementById('btn-pasapalabra').disabled = true;
+        document.querySelectorAll('#rosco-options .option-card').forEach(btn => {
+            btn.onclick = null;
+            btn.setAttribute('aria-disabled', 'true');
+        });
             const item = roscoData[currentRoscoIdx];
             const fb = document.getElementById('rosco-feedback');
 
@@ -2912,13 +2982,14 @@
                 fb.innerHTML = `<strong>❌ Fallo.</strong> La palabra correcta era <strong>${item.ans}</strong>.`;
             }
 
-            setTimeout(() => {
+            roscoTimer = setTimeout(() => {
                 advanceRoscoPointer();
                 renderRoscoTurn();
             }, 900);
         }
 
         function pasapalabraRosco() {
+        if (roscoStatus[currentRoscoIdx] !== 'pending') return;
             playTone('click');
             advanceRoscoPointer();
             renderRoscoTurn();
